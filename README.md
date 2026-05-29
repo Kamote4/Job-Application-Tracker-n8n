@@ -169,7 +169,7 @@ ollama pull mistral
 
 ## License
 
-Add your preferred license (e.g. MIT). No license is included by default.
+[MIT](./LICENSE) © 2026 Erick
 
 ---
 
