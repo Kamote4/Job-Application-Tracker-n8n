@@ -1,0 +1,41 @@
+# Environment / secrets
+.env
+.env.local
+.env.*.local
+
+# Personal notes — contains spreadsheet ids, credential ids, API keys
+USAGE_ERICK.md
+NOTES_ERICK.md
+
+# Captured run logs — contain real email subjects, senders, classifications
+run-logs/
+
+# n8n local state (workflow definitions, executions, credentials)
+n8n_data/
+.n8n/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# OS / editor / tooling
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.vscode/
+.idea/
+.claude/                # Claude Code local settings (may contain API keys in bash history)
+
+# Logs and temp files
+*.log
+*.tmp
+/tmp/
+.cache/
+
+# Backup files
+*.bak
+*.orig

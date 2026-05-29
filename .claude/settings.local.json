@@ -1,0 +1,27 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(curl -s --max-time 5 http://localhost:5678/healthz)",
+      "Bash(curl -s --max-time 5 http://localhost:11434/api/tags)",
+      "Bash(curl -s --max-time 5 http://localhost:5678/)",
+      "Bash(curl -s --max-time 5 http://localhost:5679/)",
+      "Bash(curl -s http://localhost:5678/api/v1/workflows -H 'X-N8N-API-KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI5ZjMwYjU3NC04MGEwLTQzMjEtYjgyMC03OGNjNWUzZDA2OTIiLCJpc3MiOiJuOG4iLCJhdWQiOiJwdWJsaWMtYXBpIiwiaWF0IjoxNzc5ODMxMjU4fQ.6e7nigoWlWEVBb3Kr7nuNB24TgvYbuJgvNC1XJogmq4')",
+      "Bash(python3 -m json.tool)",
+      "Bash(python3 *)",
+      "Bash(curl *)",
+      "Bash(nvidia-smi)",
+      "Bash(ollama --version)",
+      "Read(//proc/driver/nvidia/**)",
+      "Read(//usr/local/**)",
+      "Read(//usr/lib/wsl/lib/**)",
+      "Bash(ldconfig -p)",
+      "Bash(docker compose *)",
+      "Bash(docker exec *)",
+      "Bash(docker stats *)",
+      "Bash(docker cp *)",
+      "Read(//tmp/**)",
+      "Bash(sqlite3 /tmp/n8n.db \"SELECT id, name, length\\(coalesce\\(staticData,''\\)\\) as sd_len FROM workflow_entity;\")",
+      "Bash(sqlite3 /tmp/n8n.db \".schema workflow_entity\")"
+    ]
+  }
+}

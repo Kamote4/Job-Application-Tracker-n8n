@@ -1,0 +1,1330 @@
+{
+  "name": "Job Application Tracker (Run Once)",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        320
+      ],
+      "id": "e45d2f5f-7bcc-4ef4-b6ec-7a6a26f84588",
+      "name": "Run Once"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "returnAll": true,
+        "filters": {
+          "q": "category:primary newer_than:1m"
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        224,
+        320
+      ],
+      "id": "8dca0969-b544-4546-bb50-23e15d8ad10e",
+      "name": "Get Job Emails (6 months)",
+      "webhookId": "b1aa1c3a-c994-4759-8b08-4effa6a92056",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "__YOUR_GMAIL_CREDENTIAL_ID__",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1120,
+        320
+      ],
+      "id": "0d59bcc7-d574-4ccb-b937-9580cfdfdf87",
+      "name": "Split In Batches"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "messageId": "={{ $json.id }}"
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1344,
+        248
+      ],
+      "id": "37e6cd85-e237-4a53-ac63-46d30bd38a0a",
+      "name": "Get a message",
+      "webhookId": "95753dce-93b8-417e-a775-76c0591e3bc5",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "__YOUR_GMAIL_CREDENTIAL_ID__",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\n\nconst rawBody   = item.text || item.snippet || '';\nconst subject   = item.Subject || item.subject || '(no subject)';\nconst sender    = item.From    || item.from    || '(unknown sender)';\nconst threadId  = item.threadId || '';\nconst messageId = item.id || '';\n\nfunction toPHT(ms) {\n  const d = new Date(ms + 8 * 60 * 60 * 1000);\n  const pad = n => String(n).padStart(2, '0');\n  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;\n}\n\nlet receivedDate;\nif (item.internalDate) {\n  receivedDate = toPHT(parseInt(item.internalDate));\n} else if (item.date) {\n  receivedDate = toPHT(new Date(item.date).getTime());\n} else {\n  receivedDate = toPHT(Date.now());\n}\n\nfunction cleanBody(text) {\n  let out = text.replace(/<[^>]+>/g, ' ');\n  out = out\n    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')\n    .replace(/&lt;/g, '<').replace(/&gt;/g, '>')\n    .replace(/&quot;/g, '\"').replace(/&#39;/g, \"'\");\n  out = out.split('\\n').filter(l => !l.trim().startsWith('>')).join('\\n');\n  out = out.replace(/[ \\t]+/g, ' ').replace(/\\n{3,}/g, '\\n\\n').trim();\n  if (out.length > 2000) out = out.slice(0, 2000) + '\\n[... truncated ...]';\n  return out;\n}\n\nconst cleanedBody = cleanBody(rawBody);\nconst gmailLink   = `https://mail.google.com/mail/u/0/#inbox/${threadId}`;\nconst snippet     = cleanedBody.slice(0, 300).replace(/\\n/g, ' ');\n\nreturn [{\n  json: { cleanBody: cleanedBody, subject, sender, receivedDate, threadId, messageId, gmailLink, snippet }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        248
+      ],
+      "id": "8ed1bdaf-3a6f-4b6a-a4e2-6b0945f41a4d",
+      "name": "Clean Email"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:11434/api/generate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"llama3.1:8b\",\n  \"stream\": false,\n  \"think\": false,\n  \"format\": \"json\",\n  \"options\": { \"temperature\": 0.1, \"num_predict\": 700 },\n  \"system\": \"You are an email classifier for a job application tracking system. Return raw JSON only. No explanation. No markdown. No code fences.\\n\\nReturn exactly this structure:\\n{\\n  \\\"is_job_related\\\": true or false,\\n  \\\"email_category\\\": \\\"<category>\\\",\\n  \\\"platform\\\": \\\"<platform or Unknown>\\\",\\n  \\\"company\\\": \\\"<company or Unknown>\\\",\\n  \\\"role\\\": \\\"<job title or Unknown>\\\",\\n  \\\"current_status\\\": \\\"<status>\\\",\\n  \\\"priority\\\": \\\"<high|medium|low>\\\",\\n  \\\"next_action\\\": \\\"<string or null>\\\",\\n  \\\"deadline_or_interview_date\\\": \\\"<YYYY-MM-DD or null>\\\",\\n  \\\"job_link\\\": \\\"<URL or null>\\\",\\n  \\\"confidence\\\": <0.0 to 1.0>,\\n  \\\"needs_review\\\": true or false,\\n  \\\"reason\\\": \\\"<one sentence>\\\"\\n}\\n\\nemail_category must be one of: application_confirmation, application_viewed, assessment_invitation, interview_invitation, interview_confirmation, rejection, offer, follow_up, job_alert, advertisement, unknown\\n\\nCATEGORY GUIDE - choose the BEST single match:\\n\\n- application_confirmation: the applicant submitted or had an application received. Phrases: \\\"Applied to X\\\", \\\"Application submitted/sent/received to X\\\", \\\"Thank you for applying at/to X\\\", \\\"Your application to X\\\", \\\"Application update for X\\\" (if it's a confirmation, not a rejection/interview), \\\"Indeed Application: X\\\", \\\"We have received your application\\\". If the email simply acknowledges or confirms an application was sent, this is the category.\\n\\n- application_viewed: the company viewed the candidate's application or profile but no further action. Phrases: \\\"X viewed your application\\\", \\\"Your application was viewed by X\\\", \\\"X has viewed your profile\\\", \\\"Your profile was viewed by X\\\". This is NOT an interview invitation - viewing is passive.\\n\\n- assessment_invitation: company asking the candidate to complete an assessment, test, or coding challenge.\\n\\n- interview_invitation: invitation to an interview (phone screen, technical, on-site) but no fixed time yet.\\n\\n- interview_confirmation: specific interview scheduled with date/time/link. Calendar invites.\\n\\n- rejection: application rejected. \\\"Unfortunately we won't be moving forward\\\", \\\"position has been filled\\\".\\n\\n- offer: job offer extended. \\\"Pleased to offer\\\", \\\"Offer letter\\\", \\\"Compensation package\\\".\\n\\n- follow_up: candidate-initiated check-in, or recruiter status-check.\\n\\n- job_alert: automated job recommendation digest. \\\"5 new jobs for you\\\", \\\"Jobs you might like\\\", \\\"Recommended for you\\\", \\\"Weekly digest\\\", any LinkedIn/Indeed/Glassdoor newsletter with multiple job postings.\\n\\n- advertisement: marketing, promotions, paid postings, partnership ads.\\n\\n- unknown: ONLY if the email is genuinely not job-related. Do NOT use unknown as a 'not sure' fallback. If the subject mentions 'application', 'interview', 'job', 'position', or 'role', pick the closest category.\\n\\nEXTRACTION GUIDELINES:\\n- If the subject is generic (\\\"Application Submitted\\\"), READ THE BODY for company name and role. They are almost always in the first few lines.\\n- Common job platforms (recognize from sender domain or body): Indeed, LinkedIn, Wellfound, Jobstreet, Workday, Lever, Greenhouse, Ashby, Glassdoor, ZipRecruiter, Monster, Dice, iCIMS, Taleo, SmartRecruiters, Jobvite.\\n- If email is from a platform but ALSO mentions a specific employer in the body, use the EMPLOYER as `company` and the platform name as `platform`.\\n- If email is direct from a company (e.g., recruiter@stripe.com), `platform` = \\\"Direct\\\", `company` = company name.\\n- role: look in subject first, then body. If multiple roles (job digest), pick the first or write \\\"Multiple\\\".\\n\\ncurrent_status must be one of: Applied, Application Viewed, Acknowledged, Assessment Sent, Assessment Completed, Interview Scheduled, Interview Completed, Offer Received, Offer Accepted, Offer Declined, Rejected, Withdrawn, No Response, Unknown\\n\\nSTATUS MAPPING (use the right status for each category):\\n- application_confirmation -> Applied\\n- application_viewed -> Application Viewed\\n- assessment_invitation -> Assessment Sent\\n- interview_invitation -> Interview Scheduled\\n- interview_confirmation -> Interview Scheduled\\n- rejection -> Rejected\\n- offer -> Offer Received\\n- follow_up -> No Response\\n- job_alert / advertisement / unknown -> Unknown\\n\\npriority: high if interview/offer/deadline within 7 days. medium if assessment or follow-up needed. low otherwise.\\n\\nneeds_review: true if confidence below 0.80, OR company is Unknown for a real application, OR role is Unknown for a real application, OR category is unknown.\",\n  \"prompt\": \"={{ 'From: ' + $json.sender + '\\\\nSubject: ' + $json.subject + '\\\\nDate: ' + $json.receivedDate + '\\\\n\\\\n---\\\\n\\\\n' + $json.cleanBody }}\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1792,
+        248
+      ],
+      "id": "b3b0b7e7-70c8-4ae8-b18d-35106fea221f",
+      "name": "Ollama Classify",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst upstream = $('Clean Email').first().json;\n\nlet classification = {};\ntry {\n  const raw = item.response || '';\n  const cleaned = raw\n    .replace(/^```json\\s*/i, '').replace(/^```\\s*/i, '').replace(/```\\s*$/i, '').trim();\n  classification = JSON.parse(cleaned);\n} catch (e) {\n  classification = {\n    is_job_related: false, should_create_or_update_application: false,\n    email_category: 'unknown', platform: 'Unknown', company: 'Unknown',\n    role: 'Unknown', current_status: 'Unknown', priority: 'low',\n    next_action: null, deadline_or_interview_date: null, job_link: null,\n    confidence: 0, needs_review: true, reason: `Ollama parse failed: ${e.message}`,\n  };\n}\n\nconst defaults = {\n  is_job_related: false, should_create_or_update_application: false,\n  email_category: 'unknown', platform: 'Unknown', company: 'Unknown',\n  role: 'Unknown', current_status: 'Unknown', priority: 'low',\n  next_action: null, deadline_or_interview_date: null, job_link: null,\n  confidence: 0.5, needs_review: false, reason: '',\n};\n\nconst result = { ...defaults, ...classification };\n\n// Derive should_create_or_update_application from email_category (don't trust the model for this).\n// Categories that represent a real application event we should track:\n// Safety net: if the LLM punted to 'unknown' but the subject clearly says\n// the application was viewed, override to application_viewed.\nconst subjLow = (upstream.subject || '').toLowerCase();\nif (result.email_category === 'unknown') {\n  const viewedRe = /viewed\\s+your\\s+(application|profile)|your\\s+(application|profile)\\s+(was\\s+)?viewed/i;\n  if (viewedRe.test(upstream.subject || '')) {\n    result.email_category = 'application_viewed';\n    result.current_status = 'Application Viewed';\n    result.reason         = 'Heuristic override: subject indicates application viewed';\n    result.needs_review   = true;\n  }\n}\n\nconst CREATES_OR_UPDATES = new Set([\n  'application_confirmation', 'application_viewed',\n  'assessment_invitation', 'interview_invitation',\n  'interview_confirmation', 'rejection', 'offer', 'follow_up'\n]);\nresult.should_create_or_update_application =\n  CREATES_OR_UPDATES.has(result.email_category)\n  && !!result.company\n  && result.company !== 'Unknown';\n\nif (\n  result.confidence < 0.80 ||\n  result.email_category === 'unknown' ||\n  (result.should_create_or_update_application && result.company === 'Unknown') ||\n  (result.should_create_or_update_application && result.role === 'Unknown')\n) {\n  result.needs_review = true;\n}\n\nconst dateTag = new Date().toISOString().slice(0, 10).replace(/-/g, '');\nconst randTag = Math.random().toString(36).slice(2, 6).toUpperCase();\n\nreturn [{\n  json: {\n    cleanBody:    upstream.cleanBody    || '',\n    subject:      upstream.subject      || '',\n    sender:       upstream.sender       || '',\n    receivedDate: upstream.receivedDate || '',\n    threadId:     upstream.threadId     || '',\n    messageId:    upstream.messageId    || '',\n    gmailLink:    upstream.gmailLink    || '',\n    snippet:      upstream.snippet      || '',\n    ...result,\n    emailId:       `EMAIL-${dateTag}-${randTag}`,\n    applicationId: `APP-${dateTag}-${randTag}`,\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2016,
+        248
+      ],
+      "id": "b786f051-e47d-4750-b82f-9a1862d8a1ce",
+      "name": "Parse Ollama Response"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "__YOUR_SPREADSHEET_ID__",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 733521130,
+          "mode": "list",
+          "cachedResultName": "Email Log",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/__YOUR_SPREADSHEET_ID__/edit#gid=733521130"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Email ID": "={{ $json.emailId }}",
+            "Gmail Thread ID": "={{ $json.threadId }}",
+            "Received Date": "={{ $json.receivedDate }}",
+            "Sender": "={{ $json.sender }}",
+            "Subject": "={{ $json.subject }}",
+            "Platform": "={{ $json.platform }}",
+            "Detected Company": "={{ $json.company }}",
+            "Detected Role": "={{ $json.role }}",
+            "Email Category": "={{ $json.email_category }}",
+            "Extracted Status": "={{ $json.current_status }}",
+            "Priority Signal": "={{ $json.priority }}",
+            "Deadline / Interview Date": "={{ $json.deadline_or_interview_date ?? '' }}",
+            "Job Link Found": "={{ $json.job_link ?? '' }}",
+            "Gmail Link": "={{ $json.gmailLink }}",
+            "Linked Application ID": "={{ $json.applicationId }}",
+            "Processed At": "={{ $now.toISO() }}",
+            "Ignore Reason": "={{ $json.should_create_or_update_application ? '' : $json.reason }}",
+            "should_create_or_update_application": "={{ $json.should_create_or_update_application }}",
+            "Gmail Message ID": "={{ $json.messageId }}",
+            "Job Link": "={{ $json.job_link ?? '' }}",
+            "Next Action": "={{ $json.next_action ?? '' }}",
+            "Body": "={{ $json.cleanBody }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Email ID",
+              "displayName": "Email ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Gmail Thread ID",
+              "displayName": "Gmail Thread ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Received Date",
+              "displayName": "Received Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Sender",
+              "displayName": "Sender",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Subject",
+              "displayName": "Subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Platform",
+              "displayName": "Platform",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Detected Company",
+              "displayName": "Detected Company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Detected Role",
+              "displayName": "Detected Role",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Email Category",
+              "displayName": "Email Category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Extracted Status",
+              "displayName": "Extracted Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Priority Signal",
+              "displayName": "Priority Signal",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Deadline / Interview Date",
+              "displayName": "Deadline / Interview Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Job Link Found",
+              "displayName": "Job Link Found",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Gmail Link",
+              "displayName": "Gmail Link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Linked Application ID",
+              "displayName": "Linked Application ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Processed At",
+              "displayName": "Processed At",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Ignore Reason",
+              "displayName": "Ignore Reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "should_create_or_update_application",
+              "displayName": "should_create_or_update_application",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Gmail Message ID",
+              "displayName": "Gmail Message ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Job Link",
+              "displayName": "Job Link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Next Action",
+              "displayName": "Next Action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Body",
+              "displayName": "Body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2240,
+        248
+      ],
+      "id": "e7c175f0-6bda-4424-a25d-52f25745b16f",
+      "name": "Append Email Log",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "__YOUR_GOOGLE_SHEETS_CREDENTIAL_ID__",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "if-real-app",
+              "leftValue": "={{ $json.should_create_or_update_application }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2688,
+        248
+      ],
+      "id": "a00c479c-a46a-49b0-821c-49f77c1e3696",
+      "name": "Is Real Job Application?"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "__YOUR_SPREADSHEET_ID__",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Applications",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        896,
+        320
+      ],
+      "id": "27cbfc1e-184f-479a-b109-203fd0903197",
+      "name": "Get Application Rows",
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "__YOUR_GOOGLE_SHEETS_CREDENTIAL_ID__",
+          "name": "Google Sheets account"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Match by Gmail Thread ID against the in-memory cache built before the loop.\n// No Sheets call -- cache lives in staticData for this execution.\nconst staticData = $getWorkflowStaticData('global');\nconst cache = staticData.appsByThread || {};\nconst data  = $('Parse Ollama Response').first().json;\nconst target = (data.threadId || '').trim();\n\nconst match = target ? cache[target] : null;\n\nreturn [{\n  json: {\n    ...data,\n    _found: !!match,\n    _existingAppId: match ? match.appId : '',\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3136,
+        176
+      ],
+      "id": "23327e2a-008d-4cb7-a7ee-b400585cb3ac",
+      "name": "Find Matching Application"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "if-row-found",
+              "leftValue": "={{ $json._found }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3360,
+        176
+      ],
+      "id": "43ea941c-17dc-46c4-8f37-94e819608b25",
+      "name": "Row Exists?"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "__YOUR_SPREADSHEET_ID__",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Applications",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Application ID": "={{ $json._existingAppId }}",
+            "Status": "={{ $json.current_status }}",
+            "Subject": "={{ $json.subject }}",
+            "Body": "={{ $json.cleanBody }}",
+            "Latest Email Date": "={{ $json.receivedDate.slice(0,10) }}",
+            "Latest Email Type": "={{ $json.email_category }}",
+            "Priority": "={{ $json.priority }}",
+            "Next Action": "={{ $json.next_action ?? '' }}",
+            "Needs Review": "={{ $json.needs_review ? 'TRUE' : 'FALSE' }}",
+            "Deadline / Interview Date": "={{ $json.deadline_or_interview_date ?? '' }}",
+            "Last Updated": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [
+            "Application ID"
+          ],
+          "schema": [
+            {
+              "id": "Application ID",
+              "displayName": "Application ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Application Email Date",
+              "displayName": "Application Email Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Platform",
+              "displayName": "Platform",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Company",
+              "displayName": "Company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Role",
+              "displayName": "Role",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Job Link",
+              "displayName": "Job Link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Subject",
+              "displayName": "Subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Body",
+              "displayName": "Body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Latest Email Date",
+              "displayName": "Latest Email Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Latest Email Type",
+              "displayName": "Latest Email Type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Priority",
+              "displayName": "Priority",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Next Action",
+              "displayName": "Next Action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Needs Review",
+              "displayName": "Needs Review",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Notes",
+              "displayName": "Notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Deadline / Interview Date",
+              "displayName": "Deadline / Interview Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Gmail Thread Link",
+              "displayName": "Gmail Thread Link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Last Updated",
+              "displayName": "Last Updated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Gmail Thread ID",
+              "displayName": "Gmail Thread ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3584,
+        80
+      ],
+      "id": "100e8b95-1907-4018-bda8-bc7fe355c9e0",
+      "name": "Update Application Row",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "__YOUR_GOOGLE_SHEETS_CREDENTIAL_ID__",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "__YOUR_SPREADSHEET_ID__",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Applications",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Application ID": "={{ $json.applicationId }}",
+            "Application Email Date": "={{ $json.receivedDate.slice(0,10) }}",
+            "Platform": "={{ $json.platform }}",
+            "Email": "={{ (($json.sender || '').match(/<([^>]+)>/) || [])[1] || $json.sender }}",
+            "Company": "={{ $json.company }}",
+            "Role": "={{ $json.role }}",
+            "Job Link": "={{ $json.job_link ?? '' }}",
+            "Status": "={{ $json.current_status }}",
+            "Subject": "={{ $json.subject }}",
+            "Body": "={{ $json.cleanBody }}",
+            "Latest Email Date": "={{ $json.receivedDate.slice(0,10) }}",
+            "Latest Email Type": "={{ $json.email_category }}",
+            "Priority": "={{ $json.priority }}",
+            "Next Action": "={{ $json.next_action ?? '' }}",
+            "Needs Review": "={{ $json.needs_review ? 'TRUE' : 'FALSE' }}",
+            "Notes": "",
+            "Deadline / Interview Date": "={{ $json.deadline_or_interview_date ?? '' }}",
+            "Gmail Thread Link": "={{ $json.gmailLink }}",
+            "Last Updated": "={{ $now.toISO() }}",
+            "Gmail Thread ID": "={{ $json.threadId }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Application ID",
+              "displayName": "Application ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Application Email Date",
+              "displayName": "Application Email Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Platform",
+              "displayName": "Platform",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Company",
+              "displayName": "Company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Role",
+              "displayName": "Role",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Job Link",
+              "displayName": "Job Link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Subject",
+              "displayName": "Subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Body",
+              "displayName": "Body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Latest Email Date",
+              "displayName": "Latest Email Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Latest Email Type",
+              "displayName": "Latest Email Type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Priority",
+              "displayName": "Priority",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Next Action",
+              "displayName": "Next Action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Needs Review",
+              "displayName": "Needs Review",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Notes",
+              "displayName": "Notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Deadline / Interview Date",
+              "displayName": "Deadline / Interview Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Gmail Thread Link",
+              "displayName": "Gmail Thread Link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Last Updated",
+              "displayName": "Last Updated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Gmail Thread ID",
+              "displayName": "Gmail Thread ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3584,
+        272
+      ],
+      "id": "d3deafff-09b3-44b3-995c-10d1f681a100",
+      "name": "Append New Application Row",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "__YOUR_GOOGLE_SHEETS_CREDENTIAL_ID__",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Diagnostic: collects every classified email so you can inspect what the model returned.\n// View this node's output in Table view to see per-email classifications.\nconst items = $('Parse Ollama Response').all();\n\nreturn items.map(i => ({\n  json: {\n    subject:                              i.json.subject,\n    sender:                               i.json.sender,\n    company:                              i.json.company,\n    role:                                 i.json.role,\n    email_category:                       i.json.email_category,\n    is_job_related:                       i.json.is_job_related,\n    should_create_or_update_application:  i.json.should_create_or_update_application,\n    confidence:                           i.json.confidence,\n    needs_review:                         i.json.needs_review,\n    reason:                               i.json.reason,\n  }\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3808,
+        344
+      ],
+      "id": "9f8e7d6c-5b4a-3210-fedc-ba9876543210",
+      "name": "Show Classification Results"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Sort emails oldest -> newest so status updates flow in the right order.\n// Gmail returns newest-first by default; this reverses it.\nreturn $input.all()\n  .map(i => i.json)\n  .sort((a, b) => parseInt(a.internalDate || 0) - parseInt(b.internalDate || 0))\n  .map(j => ({ json: j }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        320
+      ],
+      "id": "c0ffee00-1111-2222-3333-444455556666",
+      "name": "Sort Oldest First"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Dedup against Email Log sheet (persists across runs because Sheets persists).\n// One sheet read at the start of the run. Then in-memory filter.\nconst sheetRows = $input.all();\nconst processed = new Set(\n  sheetRows\n    .map(i => (i.json['Gmail Message ID'] || '').toString().trim())\n    .filter(Boolean)\n);\n\nconst incoming = $('Sort Oldest First').all();\nconst newOnes  = incoming.filter(i => {\n  const id = (i.json.id || '').toString().trim();\n  return id && !processed.has(id);\n});\n\nconsole.log(`Filter Already Processed: ${incoming.length} fetched, ${processed.size} already in Email Log, ${newOnes.length} new to process`);\n\nreturn newOnes;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        320
+      ],
+      "id": "deedbeef-7777-8888-9999-aaaabbbbcccc",
+      "name": "Filter Already Processed"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "__YOUR_SPREADSHEET_ID__",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Email Log",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        672,
+        320
+      ],
+      "id": "deedbeef-1111-2222-3333-444455556666",
+      "name": "Read Email Log Rows",
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "__YOUR_GOOGLE_SHEETS_CREDENTIAL_ID__",
+          "name": "Google Sheets account"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "amount": 1.5,
+        "unit": "seconds"
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2464,
+        248
+      ],
+      "id": "abc12345-6789-0123-4567-89abcdef0123",
+      "name": "Throttle",
+      "webhookId": "abc12345-6789-0123-4567-89abcdef0123"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Snapshot the Applications tab into staticData.appsByThread (keyed by Gmail Thread ID).\n// staticData is mutable across nodes within a single execution, so the in-loop Find Matching\n// can read this without a Sheets call.\nconst rows = $input.all().map(i => i.json).filter(r => r['Application ID']);\nconst staticData = $getWorkflowStaticData('global');\nstaticData.appsByThread = {};\nfor (const r of rows) {\n  const tid = (r['Gmail Thread ID'] || '').toString().trim();\n  if (tid) {\n    staticData.appsByThread[tid] = { appId: r['Application ID'], threadId: tid };\n  }\n}\nconsole.log(`Build Application Cache: cached ${Object.keys(staticData.appsByThread).length} apps by thread id`);\nreturn [{ json: { cachedCount: Object.keys(staticData.appsByThread).length } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        320
+      ],
+      "id": "cafe1111-2222-3333-4444-555566667777",
+      "name": "Build Application Cache"
+    },
+    {
+      "parameters": {
+        "jsCode": "// After appending a brand-new application row, add it to the in-memory cache\n// so later iterations in this same run will find it (avoids creating duplicates within a single run).\nconst items = $input.all();\nconst data  = $('Parse Ollama Response').first().json;\nconst staticData = $getWorkflowStaticData('global');\nif (!staticData.appsByThread) staticData.appsByThread = {};\n\nconst tid = (data.threadId || '').trim();\nif (tid) {\n  staticData.appsByThread[tid] = { appId: data.applicationId, threadId: tid };\n}\nreturn items;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3808,
+        272
+      ],
+      "id": "cafe8888-9999-aaaa-bbbb-ccccddddeeee",
+      "name": "Update Cache"
+    }
+  ],
+  "connections": {
+    "Run Once": {
+      "main": [
+        [
+          {
+            "node": "Get Job Emails (6 months)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Job Emails (6 months)": {
+      "main": [
+        [
+          {
+            "node": "Sort Oldest First",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split In Batches": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Get a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a message": {
+      "main": [
+        [
+          {
+            "node": "Clean Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean Email": {
+      "main": [
+        [
+          {
+            "node": "Ollama Classify",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Classify": {
+      "main": [
+        [
+          {
+            "node": "Parse Ollama Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Ollama Response": {
+      "main": [
+        [
+          {
+            "node": "Append Email Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Email Log": {
+      "main": [
+        [
+          {
+            "node": "Throttle",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Real Job Application?": {
+      "main": [
+        [
+          {
+            "node": "Find Matching Application",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Show Classification Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Application Rows": {
+      "main": [
+        [
+          {
+            "node": "Build Application Cache",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Matching Application": {
+      "main": [
+        [
+          {
+            "node": "Row Exists?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Row Exists?": {
+      "main": [
+        [
+          {
+            "node": "Update Application Row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Append New Application Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Application Row": {
+      "main": [
+        [
+          {
+            "node": "Show Classification Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append New Application Row": {
+      "main": [
+        [
+          {
+            "node": "Update Cache",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Show Classification Results": {
+      "main": [
+        [
+          {
+            "node": "Split In Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sort Oldest First": {
+      "main": [
+        [
+          {
+            "node": "Read Email Log Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Already Processed": {
+      "main": [
+        [
+          {
+            "node": "Split In Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Email Log Rows": {
+      "main": [
+        [
+          {
+            "node": "Get Application Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Throttle": {
+      "main": [
+        [
+          {
+            "node": "Is Real Job Application?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Application Cache": {
+      "main": [
+        [
+          {
+            "node": "Filter Already Processed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Cache": {
+      "main": [
+        [
+          {
+            "node": "Show Classification Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "staticData": null,
+  "pinData": {}
+}
